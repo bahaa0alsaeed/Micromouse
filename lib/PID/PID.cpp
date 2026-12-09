@@ -1,7 +1,12 @@
+/**
+ * @file PID.cpp
+ * @brief Implementation of the PID controller declared in PID.h.
+ */
+
 #include "PID.h"
 #include <cmath>
 
-// Clamp a value to the configured limits.
+// Clamps value to [minimum, maximum].
 static float clampValue(float value, float minimum, float maximum)
 {
     if (value > maximum)
@@ -15,43 +20,36 @@ static float clampValue(float value, float minimum, float maximum)
 
 PID::PID(const PIDConfig& config)
 {
-    this->config = config;
+    m_config = config;
 }
 
-// ------------------------------------------------------------
-// Configuration Validation
-// ------------------------------------------------------------
-
-PIDError PID::validateConfig(const PIDConfig& candidate)
+// Checks gains, filter pole, output bounds (min < max), and integral bounds.
+PIDError PID::validateConfig(const PIDConfig& newConfig)
 {
-    if (!std::isfinite(candidate.kp) ||
-        !std::isfinite(candidate.ki) ||
-        !std::isfinite(candidate.kd))
+    if (!std::isfinite(newConfig.kp) ||
+        !std::isfinite(newConfig.ki) ||
+        !std::isfinite(newConfig.kd))
     {
         return PIDError::InvalidGains;
     }
 
-    if (!std::isfinite(candidate.N) ||
-        candidate.N < 0.0f ||
-        (candidate.kd != 0.0f && candidate.N == 0.0f))
+    if (!std::isfinite(newConfig.N) ||
+        newConfig.N < 0.0f)
     {
         return PIDError::InvalidFilterParameter;
     }
 
-    if (!std::isfinite(candidate.outputMin) ||
-        !std::isfinite(candidate.outputMax) ||
-        candidate.outputMin >= candidate.outputMax)
+    if (!std::isfinite(newConfig.outputMin) ||
+        !std::isfinite(newConfig.outputMax) ||
+        newConfig.outputMin >= newConfig.outputMax)
     {
         return PIDError::InvalidOutputLimits;
     }
 
-    if (!std::isfinite(candidate.integralMin) ||
-        !std::isfinite(candidate.integralMax) ||
-        candidate.integralMin > 0.0f ||
-        candidate.integralMax < 0.0f ||
-        candidate.integralMin > candidate.integralMax ||
-        (candidate.ki != 0.0f &&
-         candidate.integralMin == candidate.integralMax))
+    if (!std::isfinite(newConfig.integralMin) ||
+        !std::isfinite(newConfig.integralMax) ||
+        newConfig.integralMin > newConfig.integralMax ||
+        (newConfig.ki != 0.0f && newConfig.integralMin == newConfig.integralMax))
     {
         return PIDError::InvalidIntegralLimits;
     }
@@ -59,14 +57,8 @@ PIDError PID::validateConfig(const PIDConfig& candidate)
     return PIDError::None;
 }
 
-// ------------------------------------------------------------
-// Input Validation
-// ------------------------------------------------------------
-
-PIDError PID::validateInputs(float setpoint,
-                             float measurement,
-                             float dt,
-                             float feedforward)
+// Checks dt (> 0 and finite) first, then setpoint, measurement, and feedforward.
+PIDError PID::validateInputs(float setpoint, float measurement, float dt, float feedforward)
 {
     if (!std::isfinite(dt) || dt <= 0.0f)
         return PIDError::InvalidSampleTime;
@@ -83,32 +75,28 @@ PIDError PID::validateInputs(float setpoint,
     return PIDError::None;
 }
 
-// ------------------------------------------------------------
-// Derivative Calculation
-// ------------------------------------------------------------
-
-PIDError PID::calculateDerivative(float measurement,
-                                  float dt,
-                                  float& nextDerivative) const
+// Computes first-order filtered derivative on measurement (avoids setpoint kick):
+// d_k = alpha * d_(k-1) + beta * (m_k - m_(k-1)), alpha = 1/(1+N*dt), beta = N/(1+N*dt).
+PIDError PID::calculateDerivative(float measurement, float dt, float& nextDerivative) const
 {
-    // Skip differentiation on the first successful sample.
+    // The first sample has no history to differentiate against.
     nextDerivative = 0.0f;
 
-    if (!initialized || config.kd == 0.0f)
+    if (!m_initialized || m_config.kd == 0.0f)
         return PIDError::None;
 
-    const float denominator = 1.0f + config.N * dt;
+    const float denominator = 1.0f + m_config.N * dt;
 
     if (!std::isfinite(denominator) || denominator <= 0.0f)
         return PIDError::NumericalError;
 
     const float alpha = 1.0f / denominator;
-    const float beta = config.N / denominator;
+    const float beta = m_config.N / denominator;
 
-    // Filtered derivative of measurement, not of error.
+    // Differentiate the measurement, not the error, to avoid setpoint kicks.
     nextDerivative =
-        alpha * previousDerivative +
-        beta * (measurement - previousMeasurement);
+        alpha * m_previousDerivative +
+        beta * (measurement - m_previousMeasurement);
 
     if (!std::isfinite(nextDerivative))
         return PIDError::NumericalError;
@@ -116,106 +104,91 @@ PIDError PID::calculateDerivative(float measurement,
     return PIDError::None;
 }
 
-// ------------------------------------------------------------
-// Output and Anti-Windup Calculation
-// ------------------------------------------------------------
-
-PIDError PID::calculateControlOutput(float error,
-                                     float derivative,
-                                     float dt,
-                                     float feedforward,
-                                     float& nextIntegral,
-                                     float& nextOutput) const
+// Computes output and next integral with integral clamping and anti-windup freeze.
+PIDError PID::calculateControlOutput(float error, float derivative, float dt,
+    float feedforward, float& nextIntegral, float& nextOutput) const
 {
-    // Compute P, D and feedforward before adding the integral term.
+    // P, D and feedforward are independent of the accumulator, so add them first.
     const float baseOutput =
-        config.kp * error -
-        config.kd * derivative +
+        m_config.kp * error -
+        m_config.kd * derivative +
         feedforward;
 
     if (!std::isfinite(baseOutput))
         return PIDError::NumericalError;
 
-    // Propose an integral update without saving it.
-    const float rawIntegral = integral + error * dt;
+    // Tentative accumulation; not yet visible to the rest of the controller.
+    const float rawIntegral = m_integral + error * dt;
 
     if (!std::isfinite(rawIntegral))
         return PIDError::NumericalError;
 
-    const float candidateIntegral = clampValue(
+    const float clampedIntegral = clampValue(
         rawIntegral,
-        config.integralMin,
-        config.integralMax
+        m_config.integralMin,
+        m_config.integralMax
     );
 
-    const float candidateOutput =
-        baseOutput + config.ki * candidateIntegral;
+    const float unsaturatedOutput =
+        baseOutput + m_config.ki * clampedIntegral;
 
     const float integralChange =
-        config.ki * (candidateIntegral - integral);
+        m_config.ki * (clampedIntegral - m_integral);
 
-    if (!std::isfinite(candidateOutput) ||
+    if (!std::isfinite(unsaturatedOutput) ||
         !std::isfinite(integralChange))
     {
         return PIDError::NumericalError;
     }
 
-    // Do not integrate further into output saturation.
+    // Freeze the accumulator while it would only push the output deeper into saturation.
     const bool windupHigh =
-        candidateOutput > config.outputMax &&
+        unsaturatedOutput > m_config.outputMax &&
         integralChange > 0.0f;
 
     const bool windupLow =
-        candidateOutput < config.outputMin &&
+        unsaturatedOutput < m_config.outputMin &&
         integralChange < 0.0f;
 
     nextIntegral = (windupHigh || windupLow)
-        ? integral
-        : candidateIntegral;
+        ? m_integral
+        : clampedIntegral;
 
-    // Calculate the final output.
+    // Final output, saturated by the configured actuator limits.
     const float rawOutput =
-        baseOutput + config.ki * nextIntegral;
+        baseOutput + m_config.ki * nextIntegral;
 
     if (!std::isfinite(rawOutput))
         return PIDError::NumericalError;
 
     nextOutput = clampValue(
         rawOutput,
-        config.outputMin,
-        config.outputMax
+        m_config.outputMin,
+        m_config.outputMax
     );
 
     return PIDError::None;
 }
 
-// ------------------------------------------------------------
-// Controller Initialization
-// ------------------------------------------------------------
-
+// Resets state first so stale history does not remain if validation fails.
 bool PID::begin()
 {
-    configured = false;
+    m_configured = false;
     reset();
 
-    lastError = validateConfig(config);
+    lastError = validateConfig(m_config);
 
-    configured = (lastError == PIDError::None);
+    m_configured = (lastError == PIDError::None);
 
-    return configured;
+    return m_configured;
 }
 
-// ------------------------------------------------------------
-// PID Computation
-// ------------------------------------------------------------
-
-PIDResult PID::compute(float setpoint,
-                       float measurement,
-                       float dt,
-                       float feedforward)
+// Runs validation, derivative, and output stages; commits state only on full success.
+PIDResult PID::compute(float setpoint, float measurement, float dt, float feedforward)
 {
-    if (!configured)
+    if (!m_configured)
     {
+        // begin() failed and left a specific reason, otherwise the caller simply skipped it.
         const PIDError error = (lastError == PIDError::None)
             ? PIDError::NotInitialized
             : lastError;
@@ -223,7 +196,7 @@ PIDResult PID::compute(float setpoint,
         return fail(error);
     }
 
-    // Step 1: Validate inputs.
+    // Step 1: validate inputs.
     const PIDError inputError = validateInputs(
         setpoint, measurement, dt, feedforward
     );
@@ -231,13 +204,13 @@ PIDResult PID::compute(float setpoint,
     if (inputError != PIDError::None)
         return fail(inputError);
 
-    // Step 2: Calculate the control error.
+    // Step 2: control error drives the proportional and integral terms.
     const float error = setpoint - measurement;
 
     if (!std::isfinite(error))
         return fail(PIDError::NumericalError);
 
-    // Step 3: Calculate the filtered derivative.
+    // Step 3: filtered derivative, taken on the measurement to avoid setpoint kicks.
     float nextDerivative = 0.0f;
 
     const PIDError derivativeError = calculateDerivative(
@@ -247,9 +220,9 @@ PIDResult PID::compute(float setpoint,
     if (derivativeError != PIDError::None)
         return fail(derivativeError);
 
-    // Step 4: Calculate output and integral.
-    float nextIntegral = integral;
-    float nextOutput = output;
+    // Step 4: tentative output and integral, still detached from the object state.
+    float nextIntegral = m_integral;
+    float nextOutput = m_output;
 
     const PIDError controlError = calculateControlOutput(
         error,
@@ -263,27 +236,23 @@ PIDResult PID::compute(float setpoint,
     if (controlError != PIDError::None)
         return fail(controlError);
 
-    // Step 5: Save the new state only after all steps succeed.
-    integral = nextIntegral;
-    output = nextOutput;
+    // Step 5: every stage succeeded, so commit the state as one atomic update.
+    m_integral = nextIntegral;
+    m_output = nextOutput;
 
-    previousMeasurement = measurement;
-    previousDerivative = nextDerivative;
+    m_previousMeasurement = measurement;
+    m_previousDerivative = nextDerivative;
 
-    initialized = true;
+    m_initialized = true;
     lastError = PIDError::None;
 
     return PIDResult{
-        output,
-        true,
+        m_output,
         PIDError::None
     };
 }
 
-// ------------------------------------------------------------
-// Parameter Updates
-// ------------------------------------------------------------
-
+// Validates newConfig first; replaces config and resets state only if valid.
 bool PID::changeParameters(const PIDConfig& newConfig)
 {
     const PIDError validationError = validateConfig(newConfig);
@@ -295,53 +264,47 @@ bool PID::changeParameters(const PIDConfig& newConfig)
         return false;
     }
 
-    config = newConfig;
-    configured = true;
+    m_config = newConfig;
+    m_configured = true;
 
-    // Clear history when applying a new configuration.
+    // History from the old gains is meaningless for the new ones.
     reset();
 
     return true;
 }
 
-// ------------------------------------------------------------
-// State Reset and Error Handling
-// ------------------------------------------------------------
-
+// Clears dynamic history without altering configuration.
 void PID::reset()
 {
-    previousMeasurement = 0.0f;
-    integral = 0.0f;
-    previousDerivative = 0.0f;
-    output = 0.0f;
+    m_previousMeasurement = 0.0f;
+    m_integral = 0.0f;
+    m_previousDerivative = 0.0f;
+    m_output = 0.0f;
 
-    initialized = false;
+    m_initialized = false;
 
-    if (configured)
+    // While unconfigured, begin() owns lastError, so leave it untouched.
+    if (m_configured)
         lastError = PIDError::None;
 }
 
+// Records error and returns previous output without changing state.
 PIDResult PID::fail(PIDError error)
 {
-    // Preserve the last valid output and control history.
     lastError = error;
 
     return PIDResult{
-        output,
-        false,
+        m_output,
         error
     };
 }
-
-// ------------------------------------------------------------
-// Error Reporting
-// ------------------------------------------------------------
 
 PIDError PID::getLastError() const
 {
     return lastError;
 }
 
+// Returns a static message for lastError.
 const char* PID::getErrorMessage() const
 {
     switch (lastError)
@@ -356,7 +319,7 @@ const char* PID::getErrorMessage() const
             return "PID: kp, ki, and kd must be finite.";
 
         case PIDError::InvalidFilterParameter:
-            return "PID: N must be finite and positive when kd is nonzero.";
+            return "PID: N must be finite and >= 0.";
 
         case PIDError::InvalidOutputLimits:
             return "PID: output limits must be finite with min < max.";
