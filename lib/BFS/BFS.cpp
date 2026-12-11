@@ -14,7 +14,7 @@ void BFS::turnTO(const Direction dir) const
         return;
 
     // Turn right when the target direction is immediately to the right.
-    if (rightOf(robotDir) == dir)
+    if (Directions::rightOf(robotDir) == dir)
     {
         navigation.turnRight();
         robotDir = dir;
@@ -22,7 +22,7 @@ void BFS::turnTO(const Direction dir) const
     }
 
     // Turn left when the target direction is immediately to the left.
-    if (leftOf(robotDir) == dir)
+    if (Directions::leftOf(robotDir) == dir)
     {
         navigation.turnLeft();
         robotDir = dir;
@@ -30,7 +30,7 @@ void BFS::turnTO(const Direction dir) const
     }
 
     // A 180-degree turn requires two left turns.
-    if (opposite(robotDir) == dir)
+    if (Directions::opposite(robotDir) == dir)
     {
         navigation.turnLeft();
         navigation.turnLeft();
@@ -73,9 +73,9 @@ void BFS::solve(const CellPosition& start, const CellPosition& goal)
             break;
 
         // Explore all reachable neighboring cells.
-        for (Direction dir : DIRECTIONS)
+        for (Direction dir : Directions::DIRECTIONS)
         {
-            if (maze.hasWall(pos, dir))
+            if (maze.hasWall(pos, dir) == QueryResult::True)
                 continue;
 
             CellPosition next = newCell(pos, dir);

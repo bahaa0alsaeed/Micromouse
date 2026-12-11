@@ -16,9 +16,9 @@ void DFS::updateWalls()
 
     // Convert relative sensor directions into absolute maze directions.
     Direction frontDir = robotDir;
-    Direction rightDir = rightOf(robotDir);
-    Direction leftDir  = leftOf(robotDir);
-    Direction backDir  = opposite(robotDir);
+    Direction rightDir = Directions::rightOf(robotDir);
+    Direction leftDir  = Directions::leftOf(robotDir);
+    Direction backDir  = Directions::opposite(robotDir);
 
     if (front)
         maze.setWall(robotPos, frontDir);
@@ -48,7 +48,7 @@ void DFS::turnTO(Direction dir)
         return;
 
     // Turn right when the target direction is immediately to the right.
-    if (rightOf(robotDir) == dir)
+    if (Directions::rightOf(robotDir) == dir)
     {
         navigation.turnRight();
         robotDir = dir;
@@ -56,15 +56,15 @@ void DFS::turnTO(Direction dir)
     }
 
     // Turn left when the target direction is immediately to the left.
-    if (leftOf(robotDir) == dir)
+    if (Directions::leftOf(robotDir) == dir)
     {
         navigation.turnLeft();
         robotDir = dir;
         return;
     }
 
-    // Turn around when the target direction is opposite to the current one.
-    if (opposite(robotDir) == dir)
+    // Turn around when the target direction is Directions::opposite to the current one.
+    if (Directions::opposite(robotDir) == dir)
     {
         navigation.turnLeft();
         navigation.turnLeft();
@@ -83,15 +83,15 @@ void DFS::explore()
     updateWalls();
 
     // Try every direction from the current cell.
-    for (Direction dir : DIRECTIONS)
+    for (Direction dir : Directions::DIRECTIONS)
     {
-        if (!maze.isKnown(robotPos, dir)) continue;
-        if (maze.hasWall(robotPos, dir)) continue;
+        if (maze.isKnown(robotPos, dir) == QueryResult::False) continue;
+        if (maze.hasWall(robotPos, dir) == QueryResult::True) continue;
 
-        newPos = nextPosition(robotPos, dir);
+        newPos = Directions::nextPosition(robotPos, dir);
 
         if (!maze.isValid(newPos)) continue;
-        if (maze.isVisited(newPos)) continue;
+        if (maze.isVisited(newPos) == QueryResult::True) continue;
 
         // Move to the unvisited neighboring cell.
         turnTO(dir);
@@ -105,9 +105,9 @@ void DFS::explore()
          * Backtrack to the previous cell after finishing
          * the exploration of this branch.
          */
-        Direction backDir = opposite(dir);
+        Direction backDir = Directions::opposite(dir);
         turnTO(backDir);
-        robotPos = nextPosition(robotPos, robotDir);
+        robotPos = Directions::nextPosition(robotPos, robotDir);
         navigation.moveForward(1);
 
         // Update the maze again after returning to the cell.
