@@ -8,14 +8,6 @@ enum Direction  //TODO: using enum class
     WEST  = 8
 };
 
-inline constexpr Direction DIRECTIONS[] =
-{
-    NORTH,
-    EAST,
-    SOUTH,
-    WEST
-};
-
 struct CellPosition
 {
     int x = 0;
@@ -31,6 +23,15 @@ struct CellPosition
 
 namespace Directions
 {
+
+    inline constexpr Direction DIRECTIONS[] =
+    {
+        NORTH,
+        EAST,
+        SOUTH,
+        WEST
+    };
+
     inline bool isValid(const Direction dir)
     {
         return (
