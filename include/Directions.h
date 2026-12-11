@@ -1,6 +1,6 @@
 #pragma once
 
-enum Direction
+enum Direction  //TODO: using enum class
 {
     NORTH = 1,
     EAST  = 2,
@@ -29,62 +29,71 @@ struct CellPosition
     }
 };
 
-
-inline Direction opposite(const Direction dir)
+namespace Directions
 {
-    switch (dir)
+    inline bool isValid(const Direction dir)
     {
-    case NORTH: return SOUTH;
-    case EAST:  return WEST;
-    case SOUTH: return NORTH;
-    case WEST:  return EAST;
+        return (
+        dir == NORTH || dir == SOUTH || dir == EAST || dir == WEST
+        );
+    };
+
+    inline Direction opposite(const Direction dir)
+    {
+        switch (dir)
+        {
+        case NORTH: return SOUTH;
+        case EAST:  return WEST;
+        case SOUTH: return NORTH;
+        case WEST:  return EAST;
+        }
+
+        return NORTH;
     }
 
-    return NORTH;
-}
-
-inline Direction rightOf(const Direction dir)
-{
-    switch (dir)
+    inline Direction rightOf(const Direction dir)
     {
-    case NORTH: return EAST;
-    case EAST:  return SOUTH;
-    case SOUTH: return WEST;
-    case WEST:  return NORTH;
+        switch (dir)
+        {
+        case NORTH: return EAST;
+        case EAST:  return SOUTH;
+        case SOUTH: return WEST;
+        case WEST:  return NORTH;
+        }
+
+        return NORTH;
     }
 
-    return NORTH;
-}
-
-inline Direction leftOf(const Direction dir)
-{
-    switch (dir)
+    inline Direction leftOf(const Direction dir)
     {
-    case NORTH: return WEST;
-    case WEST:  return SOUTH;
-    case SOUTH: return EAST;
-    case EAST:  return NORTH;
+        switch (dir)
+        {
+        case NORTH: return WEST;
+        case WEST:  return SOUTH;
+        case SOUTH: return EAST;
+        case EAST:  return NORTH;
+        }
+
+        return NORTH;
     }
 
-    return NORTH;
-}
-
-inline CellPosition nextPosition(const CellPosition& pos, const Direction& dir)
-{
-    switch (dir)
+    inline CellPosition nextPosition(const CellPosition& pos, const Direction& dir)
     {
-    case NORTH:
-        return {pos.x, pos.y + 1};
+        switch (dir)
+        {
+        case NORTH:
+            return {pos.x, pos.y + 1};
 
-    case EAST:
-        return {pos.x + 1, pos.y};
+        case EAST:
+            return {pos.x + 1, pos.y};
 
-    case SOUTH:
-        return {pos.x, pos.y - 1};
+        case SOUTH:
+            return {pos.x, pos.y - 1};
 
-    case WEST:
-        return {pos.x - 1, pos.y};
+        case WEST:
+            return {pos.x - 1, pos.y};
+        }
+
+        return pos;
     }
-
-    return pos;
 }
